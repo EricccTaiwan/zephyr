@@ -296,9 +296,16 @@ int k_queue_append_list(struct k_queue *queue, void *head, void *tail)
 
 	k_spinlock_key_t key = k_spin_lock(&queue->lock);
 
-	while ((head != NULL) && z_sched_wake(&queue->wait_q, 0, head)) {
+	while (head != NULL) {
+		/* Once woken, a thread on another CPU can reuse its item at any time. */
+		void *next = *(void **)head;
+
+		if (!z_sched_wake(&queue->wait_q, 0, head)) {
+			break;
+		}
+
 		resched = true;
-		head = *(void **)head;
+		head = next;
 	}
 
 	if (head != NULL) {

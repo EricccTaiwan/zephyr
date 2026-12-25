@@ -13,3 +13,14 @@ tests:
     ignore_faults: true
     extra_configs:
       - CONFIG_MINIMAL_LIBC=y
+  kernel.queue.tracing:
+    tags:
+      - kernel
+      - userspace
+      - tracing
+    ignore_faults: true
+    integration_platforms:
+      - native_sim
+    extra_configs:
+      - CONFIG_TRACING=y
+      - CONFIG_TRACING_USER=y

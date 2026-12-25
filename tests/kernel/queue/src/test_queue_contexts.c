@@ -861,6 +861,75 @@ ZTEST(queue_api_1cpu, test_queue_append_list_poll_wakeup)
 	zassert_is_null(k_queue_get(&queue, K_NO_WAIT));
 }
 
+static struct k_thread *list_waiter;
+
+#if defined(CONFIG_TRACING_USER)
+/* Runs when a thread is made ready. The item handed to the waiter is its own
+ * from now on, so reuse the link as the waiter can do on another CPU.
+ */
+void sys_trace_thread_sched_ready_user(struct k_thread *thread)
+{
+	if (thread == list_waiter) {
+		list_waiter = NULL;
+		data_l[0].snode.next = NULL;
+	}
+}
+#endif /* CONFIG_TRACING_USER */
+
+static void queue_append_list_reuse_consume(void *p1, void *p2, void *p3)
+{
+	ARG_UNUSED(p1);
+	ARG_UNUSED(p2);
+	ARG_UNUSED(p3);
+
+	zassert_equal(k_queue_get(&queue, K_FOREVER), (void *)&data_l[0]);
+}
+
+/**
+ * @brief Verify k_queue_append_list() does not follow the link of an item that
+ * it has handed to a waiting thread.
+ *
+ * @details
+ * The woken thread owns the item and, on SMP, can reuse it before
+ * k_queue_append_list() is done with the rest of the list.
+ *
+ * Test steps:
+ * - Block a thread on an empty queue.
+ * - Append a list of two items, and clear the link of the first item as soon as
+ *   the thread is made ready.
+ *
+ * Expected result:
+ * - The thread gets the first item and the queue holds the second one.
+ *
+ * @ingroup tests_kernel_queue
+ *
+ * @see k_queue_append_list()
+ */
+ZTEST(queue_api_1cpu, test_queue_append_list_reuse)
+{
+	if (!IS_ENABLED(CONFIG_TRACING_USER)) {
+		ztest_test_skip();
+	}
+
+	k_queue_init(&queue);
+	data_l[0].snode.next = &data_l[1].snode;
+	data_l[1].snode.next = NULL;
+
+	k_thread_create(&tdata, tstack, STACK_SIZE, queue_append_list_reuse_consume, NULL, NULL,
+			NULL, K_PRIO_PREEMPT(0), 0, K_NO_WAIT);
+	/* Let the thread block on the queue. */
+	zassert_true(
+		WAIT_FOR(tdata.base.thread_state == _THREAD_PENDING, USEC_PER_SEC, k_msleep(1)));
+
+	list_waiter = &tdata;
+	zassert_ok(k_queue_append_list(&queue, &data_l[0], &data_l[1]));
+
+	zassert_is_null(list_waiter, "the waiter was not made ready");
+	zassert_equal(k_queue_get(&queue, K_NO_WAIT), (void *)&data_l[1],
+		      "the rest of the list is lost");
+	zassert_ok(k_thread_join(&tdata, K_FOREVER));
+}
+
 /**
  * @brief Verify multiple independent queues operate without interference.
  *
